@@ -279,7 +279,7 @@
 .godeeper summary::-webkit-details-marker { display: none; }
 .godeeper[open] .chev { transform: rotate(90deg); }
 
-/* --- the React Flow pipeline diagram --------------------------------------
+/* --- the React Flow architecture map --------------------------------------
    Presentation lives here rather than in the component, so the diagram reads
    from the page's tokens and inverts with the theme toggle for free. The
    component ships React Flow's own stylesheet and nothing else.
@@ -341,37 +341,41 @@
 }
 .fband {
   position: relative; width: 100%; height: 100%; box-sizing: border-box;
+  display: flex; flex-direction: column; align-items: flex-start; justify-content: flex-start;
+  gap: 4px; padding: 12px;
   border: 1px solid var(--border);
   background: color-mix(in srgb, var(--surface) 97%, var(--ink) 3%);
   border-radius: 0;
   pointer-events: none;
 }
 .fband-k {
-  position: absolute; left: 12px; top: 12px; width: 104px;
+  width: 112px;
   font-size: 10.5px; font-weight: 600; letter-spacing: .14em; text-transform: uppercase;
   color: var(--ink-3); line-height: 1.3;
 }
 .fband-s {
-  position: absolute; left: 12px; top: 48px; width: 104px;
+  width: 112px;
   font-family: var(--font-mono); font-size: 9px; letter-spacing: .02em;
   color: var(--ink-3); line-height: 1.35;
 }
 .fband.is-dim { opacity: .35; }
 .fband.is-on { border-color: var(--accent); }
+.fband.is-target { border-style: dashed; }
 
 .fnode-source { background: var(--surface); border-color: var(--border); }
-/* The two stores are the point of the diagram, so they are the two nodes that
-   do not look like the others. */
+/* The document and chunk collections are the point of the built slice, so they
+   are the two nodes that do not look like the others. */
 .fnode-store-node { background: var(--accent-soft); border-color: var(--accent); padding: 13px 14px; }
 .fnode-store-node .fnode-l { font-size: 14px; font-weight: 600; color: var(--accent-ink); }
-.fnode-store-central { background: var(--surface); border: 2px solid var(--ink-3); padding: 12px 13px; }
-.fnode-store-central .fnode-l { font-size: 14px; font-weight: 600; }
+.fnode-control { border-color: var(--ink-3); }
+.fnode-index { background: var(--surface-2); }
 .fnode-gate { border-style: dashed; }
 .fnode-read { border-color: var(--accent); }
 .fnode-audit { background: var(--surface-2); border-style: dotted; }
-/* The physical stores (lifecycle ledger, the three backends), as opposed to
-   the two memories above: infrastructure, so they stay quieter than either. */
 .fnode-store { background: var(--surface); border-color: var(--border-2); }
+/* Dashed is the target marker in the map legend. It wins over the kind styles
+   so a target reads as one class. */
+.fnode.is-target { border-style: dashed; border-color: var(--border-2); background: var(--surface); }
 
 
 .flowcanvas .react-flow__edge-path { stroke: var(--border-2); stroke-width: 1.5; }
