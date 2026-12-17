@@ -1,8 +1,7 @@
-/* The interactive architecture diagram.
+/* The interactive architecture map for /architecture.
  *
- * Topology is the layered stack from docs/diagrams/citadel-architecture,
- * hand-placed from pipeline-data.ts. React Flow measures nodes through
- * onNodesChange; without that handler no edge is drawn.
+ * Nodes and edges are hand-placed in pipeline-data.ts. React Flow measures
+ * nodes through onNodesChange; without that handler no edge is drawn.
  *
  * CSS: @xyflow/react/dist/style.css is loaded in globals.css (Tailwind 4
  * base layer, https://reactflow.dev/learn/customization/theming) and again
@@ -22,7 +21,14 @@ import {
 } from "@xyflow/react";
 import { useCallback, useEffect, useMemo, useState, type WheelEvent } from "react";
 
-import { FLOW_BANDS, FLOW_LINKS, FLOW_STAGES, LINKS } from "@/components/pipeline-data";
+import {
+  FLOW_BANDS,
+  FLOW_LINKS,
+  FLOW_STAGES,
+  LINKS,
+  type BandStatus,
+  type FlowStatus,
+} from "@/components/pipeline-data";
 
 import "@xyflow/react/dist/style.css";
 
@@ -68,8 +74,21 @@ function pathThrough(id: string): Set<string> {
   return both;
 }
 
-type StageData = { kind: string; label: string; sub: string; dim: boolean };
-type BandData = { label: string; caption?: string; dim: boolean; on: boolean };
+type StageData = {
+  kind: string;
+  label: string;
+  sub: string;
+  status: FlowStatus;
+  width: number;
+  dim: boolean;
+};
+type BandData = {
+  label: string;
+  caption?: string;
+  status: BandStatus;
+  dim: boolean;
+  on: boolean;
+};
 type FlowNode = Node<StageData, "stage"> | Node<BandData, "band">;
 
 function Port({ type, position, id }: { type: "source" | "target"; position: Position; id: string }) {
@@ -78,7 +97,12 @@ function Port({ type, position, id }: { type: "source" | "target"; position: Pos
 
 function StageNode({ data }: NodeProps<Node<StageData, "stage">>) {
   return (
-    <div className={`fnode fnode-${data.kind}${data.dim ? " is-dim" : ""}`}>
+    <div
+      className={`fnode fnode-${data.kind}${data.dim ? " is-dim" : ""}${
+        data.status === "target" ? " is-target" : " is-built"
+      }`}
+      style={{ width: data.width }}
+    >
       <Port type="target" position={Position.Top} id="tin" />
       <Port type="source" position={Position.Top} id="tout" />
       <Port type="target" position={Position.Right} id="rin" />
@@ -95,7 +119,11 @@ function StageNode({ data }: NodeProps<Node<StageData, "stage">>) {
 
 function BandNode({ data }: NodeProps<Node<BandData, "band">>) {
   return (
-    <div className={`fband${data.dim ? " is-dim" : ""}${data.on ? " is-on" : ""}`}>
+    <div
+      className={`fband${data.dim ? " is-dim" : ""}${data.on ? " is-on" : ""}${
+        data.status === "target" ? " is-target" : ""
+      }`}
+    >
       <span className="fband-k">{data.label}</span>
       {data.caption ? <span className="fband-s">{data.caption}</span> : null}
     </div>
@@ -116,6 +144,7 @@ const DETAIL = new Map(
       sub: stage.sub,
       detail: stage.detail,
       layer: stage.layer,
+      status: stage.status,
     },
   ])
 );
@@ -127,7 +156,13 @@ const INITIAL_NODES: FlowNode[] = [
     id: band.id,
     type: "band" as const,
     position: { x: band.x, y: band.y },
-    data: { label: band.label, caption: band.caption, dim: false, on: false },
+    data: {
+      label: band.label,
+      caption: band.caption,
+      status: band.status,
+      dim: false,
+      on: false,
+    },
     style: { width: band.w, height: band.h },
     width: band.w,
     height: band.h,
@@ -146,7 +181,14 @@ const INITIAL_NODES: FlowNode[] = [
         x: (band?.x ?? 0) + stage.x,
         y: (band?.y ?? 0) + stage.y,
       },
-      data: { kind: stage.kind, label: stage.label, sub: stage.sub, dim: false },
+      data: {
+        kind: stage.kind,
+        label: stage.label,
+        sub: stage.sub,
+        status: stage.status,
+        width: stage.w,
+        dim: false,
+      },
       draggable: false,
       zIndex: 1,
     };
@@ -266,7 +308,12 @@ export default function PipelineFlow({ onReady }: { onReady?: () => void }) {
   const outgoing = selected ? hopLabels(selected, "down") : [];
 
   return (
-    <div className="flowcanvas" onWheelCapture={onWheelCapture}>
+    <div
+      className="flowcanvas"
+      role="region"
+      aria-label="MongoDB Atlas Cloud architecture map"
+      onWheelCapture={onWheelCapture}
+    >
       <ReactFlow
         nodes={nodes}
         edges={edges}
@@ -278,7 +325,7 @@ export default function PipelineFlow({ onReady }: { onReady?: () => void }) {
         onNodeClick={onNodeClick}
         onPaneClick={onPaneClick}
         fitView
-        fitViewOptions={{ padding: 0.18 }}
+        fitViewOptions={{ padding: 0.04 }}
         minZoom={0.12}
         maxZoom={2}
         nodesDraggable={false}
@@ -296,29 +343,27 @@ export default function PipelineFlow({ onReady }: { onReady?: () => void }) {
       </ReactFlow>
       {detail ? (
         <aside
-          className="absolute bottom-3 right-3 z-[5] w-[340px] max-w-[calc(100%-24px)] border border-accent bg-surface px-[18px] py-4 max-[620px]:left-3 max-[620px]:w-auto"
+          className="absolute bottom-3 right-3 z-[5] w-[360px] max-w-[calc(100%-24px)] border border-accent bg-surface px-[18px] py-4 max-[620px]:left-3 max-[620px]:w-auto"
           aria-live="polite"
         >
           <p className="mb-1.5 font-mono text-[9.5px] font-medium uppercase tracking-[.1em] text-accent-ink">
-            {detail.layer}
-            {detail.sub ? ` · ${detail.sub}` : ""}
+            {detail.layer} · {detail.status === "built" ? "built slice" : "target design"}
           </p>
           <h4 className="mb-2 text-[15px] font-semibold tracking-[-.01em]">{detail.label}</h4>
+          {detail.sub ? (
+            <p className="mb-2 font-mono text-[10.5px] leading-[1.45] text-ink-3">{detail.sub}</p>
+          ) : null}
           <p className="text-[13px] leading-[1.55] text-ink-2">{detail.detail}</p>
           {incoming.length ? (
             <p className="mt-3 font-mono text-[10.5px] leading-[1.45] text-ink-3">
               In: {incoming.join(" · ")}
             </p>
-          ) : (
-            <p className="mt-3 font-mono text-[10.5px] leading-[1.45] text-ink-3">In: entry</p>
-          )}
+          ) : null}
           {outgoing.length ? (
             <p className="font-mono text-[10.5px] leading-[1.45] text-ink-3">
               Out: {outgoing.join(" · ")}
             </p>
-          ) : (
-            <p className="font-mono text-[10.5px] leading-[1.45] text-ink-3">Out: terminal</p>
-          )}
+          ) : null}
           <button
             type="button"
             onClick={() => setSelected(null)}
@@ -329,7 +374,7 @@ export default function PipelineFlow({ onReady }: { onReady?: () => void }) {
         </aside>
       ) : (
         <p className="pointer-events-none absolute bottom-3 left-3 z-[5] m-0 text-[11.5px] text-ink-3">
-          Click a box to follow a request. Hover lights its path.
+          Click a box for its contract. Hover lights the connected path.
         </p>
       )}
     </div>
