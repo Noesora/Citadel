@@ -42,6 +42,6 @@ Self-hosting that older shape is documented in [`operations.md`](operations.md).
 
 ## Public pages
 
-The node serves five public pages, each owning one subject: `/` (what Citadel is, and how to start), `/info` (live numbers, releases, roadmap), `/use-cases` (what teams run it for, then the partnering profile for EU consortia), `/contact` (the enquiry form), and `/login`. The dashboard itself lives at `/app`, behind a seat token.
+The node serves public pages, each owning one subject: `/` (what Citadel is, and how to start), `/architecture` (the system shape, with `memory`, `capture`, and `self-hosting` subpages), `/use-cases` (what teams run it for, then the partnering profile for EU consortia), `/contact` (the enquiry form), and `/login`. The authenticated dashboard itself lives at `/app`, behind a seat token.
 
 Domain language is defined in [`CONTEXT.md`](../CONTEXT.md). Decisions are recorded in [`docs/adr/`](adr/). The longer plan is in [`docs/organization-vault-plan.md`](organization-vault-plan.md).
