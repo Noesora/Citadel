@@ -11,7 +11,10 @@ fallback. The `/next/*` routes remain explicit preview aliases.
 | route | page | source |
 | --- | --- | --- |
 | `/` | the landing page | `web/src/pages/index.tsx` |
-| `/info` | State of the Vault | `web/src/pages/info.tsx` |
+| `/architecture` | architecture overview | `web/src/pages/architecture/index.tsx` |
+| `/architecture/memory` | memory | `web/src/pages/architecture/memory.tsx` |
+| `/architecture/capture` | capture | `web/src/pages/architecture/capture.tsx` |
+| `/architecture/self-hosting` | self-hosting | `web/src/pages/architecture/self-hosting.tsx` |
 | `/use-cases` | use cases and partnering | `web/src/pages/use-cases.tsx` |
 | `/contact` | the enquiry form | `web/src/pages/contact.tsx` |
 | `/login` | seat access | `web/src/pages/login.tsx` |
@@ -194,6 +197,7 @@ Pages uses the Gate as its favicon; the FastAPI export keeps Citadel's favicon.
 
 Light is the default for everyone. Dark is an explicit choice, stored under the
 `citadel-info-theme` localStorage key, the same key the hand-written pages use,
-so the choice survives crossing between `/next` and `/info`, and applied as
+so the choice survives crossing between the Next pages and the hand-written
+fallback pages, and is applied as
 `data-theme="dark"` on `<html>`. `prefers-color-scheme` is deliberately not
 consulted.

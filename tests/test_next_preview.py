@@ -30,8 +30,7 @@ def _exported_html() -> list[Path]:
 # Every preview route, and one phrase from each page that only appears if the
 # page actually rendered rather than merely returning a shell.
 PREVIEWS = (
-    ("/next", "Citadel remembers your"),
-    ("/next/info", "Shared, governed memory for the team"),
+    ("/next", "Your team learns. Citadel remembers."),
     ("/next/use-cases", "What people run Citadel for"),
     ("/next/contact", "Tell us what you are building,"),
     ("/next/login", "Open your vault."),
@@ -39,7 +38,7 @@ PREVIEWS = (
 
 
 def test_every_preview_route_is_served_under_the_strict_policy() -> None:
-    """The previews are real pages, under the site's default policy, all five.
+    """The previews are real pages, under the site's default policy, all four.
 
     `script-src 'self'` is the line that matters. Next.js's App Router emits its
     render payload as executable inline <script> blocks, which a static export
@@ -112,80 +111,84 @@ def test_the_theme_bootstrap_is_served_as_executable_javascript() -> None:
 
 
 def test_the_landing_preview_ships_its_diagram_as_markup() -> None:
-    """The React Flow bundle is fetched when the diagram scrolls into view.
-    The export still carries a correct picture (the numbered path plus the
-    layered stack) so a phone or a no-JS client is not blank.
+    """The landing memory scene is inline SVG in the export, with its mode
+    controls as real markup.
+
+    No diagramming bundle is fetched to draw it, so a phone or a no-JS client
+    reads the same picture instead of an empty canvas.
     """
     body = _client().get("/next").text
 
-    for step in ("Capture", "Your Node", "Promotion", "Central"):
-        assert step in body
+    assert 'data-memory-scene="overview"' in body
+    assert 'role="img"' in body
+    assert 'aria-label="An interactive illustration of private drawers' in body
+    for mode, label in (
+        ("client", "Your agent"),
+        ("node", "Your Node"),
+        ("central", "Central"),
+        ("traces", "Shared traces"),
+    ):
+        assert f'data-mode="{mode}"' in body
+        assert f">{label}</button>" in body
     assert "xyflow" not in body
 
 
-def test_the_landing_preview_quotes_cost_as_a_range() -> None:
-    """A single cheap monthly figure understates a memory-dominated bill.
+def test_the_landing_preview_states_its_scope_without_stale_cost_figures() -> None:
+    """The landing page says what it is, and quotes no figure that drifts.
 
-    The hero keeps a dollar tile, but as a measured range (24h low, 7-day
-    high), not ~$23/mo alone. ~$55/mo is a stale visitor memory of that
-    7-day window and must not appear as an exact substring.
+    It is open source, this site offers no hosted node or seat token, and a
+    visitor is pointed at the self-hosting docs rather than at a monthly bill.
+    Costs and latencies go stale, so none is pinned here.
     """
     body = _client().get("/next").text
 
-    assert "Apache-2.0" in body
-    assert "Seat + Node" in body
-    assert "MCP tools for agents" in body
-    assert "~$23–$58/mo" in body
-    assert "Self-host; mostly RAM, not a fixed bill" in body
+    assert "Open source." in body
+    assert "This site offers no hosted node or seat token." in body
+    assert "Start with self-hosting" in body
+    assert 'href="/architecture/self-hosting"' in body
     assert "~$23/mo" not in body
     assert "~$55/mo" not in body
+    assert "~$23–$58/mo" not in body
+    assert "Self-host; mostly RAM, not a fixed bill" not in body
     assert ">25 s<" not in body
     assert ">269 ms<" not in body
 
 
+def test_the_landing_architecture_names_memory_boundaries_and_reaches_phones() -> None:
+    """The memory boundaries ship as markup, and they reach a phone.
 
-
-def test_the_landing_architecture_reaches_phones_and_names_what_runs() -> None:
-    """Two regressions pinned at once.
-
-    Mobile: the React Flow canvas mounts at every width (fitView, pan off on
-    coarse pointers). The layered markup stays in the export so a phone with
-    no JavaScript still reads the architecture.
-
-    Content: the layers name what actually runs at head, the stores
-    kb/lite_runtime.py configures and the lifecycle wording of kb/lifecycle.py,
-    and carry no cadence figure. "hourly" sat on the org sources while the
-    shipped default interval was six hours (kb/config.py
-    evolve_interval_seconds), so its absence is pinned the way the other
-    unrecomputable figures are.
+    The landing page walks four memory chapters — central, nodes, traces and
+    hooks — each drawn as an inline SVG scene whose mode controls are real
+    markup, so a phone with no JavaScript still reads the architecture. Each
+    chapter links out for the detail behind it, to /architecture,
+    /architecture/memory, /architecture/capture and
+    /architecture/self-hosting, and the export carries no
+    `max-[620px]:hidden` rule that would hide a scene on a narrow screen.
     """
     body = _client().get("/next").text
 
-    layers = re.search(
-        r'<div[^>]*aria-label="The architecture, layer by layer"[^>]*>', body
-    )
-    assert layers is not None, "the layered architecture block is not in the export"
-    assert "max-[620px]:hidden" not in layers.group(0)
-
-    spine = re.search(r'<ol[^>]*aria-label="How work reaches the vault"[^>]*>', body)
-    assert spine is not None, "the capture-to-read path is not in the export"
-    assert "max-[620px]:hidden" not in spine.group(0)
-
+    for section in ("central", "nodes", "traces", "hooks"):
+        assert f'id="{section}"' in body
+    for scene in ("overview", "central", "node", "traces", "hooks"):
+        assert f'data-memory-scene="{scene}"' in body
     for fact in (
-        "Lifecycle ledger",
-        "SQLite · Qdrant · Ladybug",
-        "BAAI/bge-small-en-v1.5",
-        "evolve pass",
+        "Central",
+        "Your Node",
+        "Shared Session Traces",
+        "Capture hooks",
     ):
-        assert fact in body, f"the exported architecture no longer names: {fact}"
-
-    # In the source too, not only the last rebuild, mirroring how
-    # test_public_page_claims.py treats the other dead figures.
-    data = (
-        server_module.WEBUI_DIR.parent.parent / "web" / "src" / "components" / "pipeline-data.ts"
-    ).read_text(encoding="utf-8")
-    for surface in (body, data):
-        assert "hourly" not in surface
+        assert fact in body, f"the landing no longer names: {fact}"
+    for href in (
+        "/architecture",
+        "/architecture/memory",
+        "/architecture/memory#central",
+        "/architecture/memory#nodes",
+        "/architecture/memory#traces",
+        "/architecture/capture",
+        "/architecture/self-hosting",
+    ):
+        assert f'href="{href}"' in body, f"the landing no longer links: {href}"
+    assert "max-[620px]:hidden" not in body
 
 
 def test_the_export_carries_no_inline_script_and_no_inline_style() -> None:
@@ -420,51 +423,6 @@ def test_the_frontend_never_navigates_client_side() -> None:
     )
 
 
-def test_the_info_preview_ships_the_last_published_figures() -> None:
-    """/info hydrates from /api/state, and has to read correctly before it does.
-
-    The tiles are stamped with the last published values rather than left blank,
-    so a visitor who arrives while the node is unreachable, or with JavaScript
-    off, reads something true and slightly old instead of a row of dashes. The
-    commit chart is the deliberate exception: its bar heights are computed, and
-    a pre-rendered bar would carry a `style` attribute that `style-src 'self'`
-    drops, so it is drawn after mount exactly as the hand-written page drew it
-    from a deferred script.
-
-    Four counts were dropped from these tiles: commits, decision records, a test
-    count and a LOC count. None was evidence the system works and every one of
-    them had drifted stale on the page. A dated cost snapshot and a Seat + Node
-    product claim took two of the slots and the row went from eight tiles to
-    six. Search 25 s stays in docs/performance.md, not the hero or the
-    verified note. Self-host cost is a range (24h 2026-08-17 about $23,
-    7-day 2026-08-14 about $58), not a single monthly figure.
-    """
-    body = _client().get("/next/info").text
-
-    # The health pill hydrates from /api/state; the prerendered HTML must not
-    # claim Live before that read settles (regression: null → false-green Live).
-    assert "Loading" in body
-    assert "Live · v0.5.0" not in body
-    assert "Window: v0.2.0 → v0.5.0" in body
-    assert "Window: v0.2.0 → v0.4.1" not in body
-    assert "~$23–$58/mo" in body
-    assert "~$23/mo" not in body
-    assert "about $58" in body
-    assert "7-day 2026-08-14" in body
-    assert "~$55/mo" not in body
-    assert "Seat + Node" in body
-    assert ">25 s<" not in body and '">25 s<' not in body
-    assert ">269 ms<" not in body and '">269 ms<' not in body
-    assert "Search 25 s is the" not in body
-    # v0.5.0 release note is historical and stays true for that tag.
-    assert "Self-host cost stays ~$38/mo" in body
-    assert "commits on main" not in body
-    assert "architecture decision records" not in body
-    assert "tests across 52 files" not in body
-    assert "53 modules" not in body
-    assert "Live tiles pull from" in body
-
-
 def test_use_cases_partner_blocks_are_hidden_by_default() -> None:
     """Team is the default. Partner copy stays in the export, not shown.
 
@@ -530,7 +488,6 @@ def test_canonical_public_routes_serve_the_built_export() -> None:
 
     for path, source in (
         ("/", server_module.WEBUI_DIR / "index.html"),
-        ("/info", server_module.WEBUI_DIR / "info.html"),
         ("/use-cases", server_module.WEBUI_DIR / "use-cases.html"),
         ("/contact", server_module.WEBUI_DIR / "contact.html"),
         ("/login", server_module.WEBUI_DIR / "login.html"),
@@ -551,7 +508,6 @@ def test_public_routes_fall_back_to_hand_written_pages_without_an_export(
 
     for path, source in (
         ("/", static / "landing.html"),
-        ("/info", static / "info.html"),
         ("/use-cases", static / "use-cases.html"),
         ("/contact", static / "contact.html"),
     ):
