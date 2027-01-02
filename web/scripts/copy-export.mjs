@@ -55,7 +55,10 @@ if (await exists(target)) {
 }
 
 await mkdir(target, { recursive: true });
-await cp(source, target, { recursive: true });
+await cp(source, target, {
+  recursive: true,
+  filter: (path) => path !== join(source, "_headers"),
+});
 
 const bytes = await totalBytes(target);
 console.log(`exported ${(bytes / 1024).toFixed(1)} KB to kb/webui/`);

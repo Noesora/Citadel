@@ -499,6 +499,8 @@ def web_command() -> list[str]:
         "0.0.0.0",
         "--port",
         os.getenv("PORT", "8000"),
+        "--forwarded-allow-ips",
+        os.getenv("FORWARDED_ALLOW_IPS", ""),
     ]
 
 

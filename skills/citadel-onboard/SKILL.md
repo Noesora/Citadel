@@ -25,12 +25,12 @@ existing config (never clobbering) and safe to re-run:
 
 | Step | What it does | Required? |
 |---|---|---|
-| **Token** | Prompts for your `ctdl_…` seat token, writes `export CITADEL_MCP_ACCESS_TOKEN=…` to your shell rc (once) | yes |
+| **Token** | Prompts for your `ctdl_…` seat token, prefers the OS keyring and wires the shell rc to export it (mode-0600 shell rc fallback) | yes |
 | **Git pre-push hook** | Installs `.git/hooks/pre-push` → commit snapshots to your **Node** | yes |
 | **Session hooks** | Merges the Claude Code `SessionEnd` + `SessionStart` hooks into user-scope `.claude/settings.json` (SessionEnd → private Node trace; SessionStart → policy and may inject bounded repo-scoped workspace candidates) | yes |
 | **Agent policy** | Same three-rule proactive policy for every coding agent you use — see [Proactive agent policy](#proactive-agent-policy-after-onboard) | yes |
 | **MCP server** | Adds the `citadel` HTTP MCP server to `.mcp.json` (in-session `citadel_search`, `citadel_ingest`, `citadel_share_session`) | optional, default on (`--no-mcp` to skip) |
-| **Coding tools** | Wires Claude Code, Cursor, Codex, Gemini, Windsurf when detected (`citadel mcp add`). Interactive: checkbox. Non-interactive: write-tier defaults. macOS: `launchctl setenv` until logout. | optional, default on (`--no-tools` to skip) |
+| **Coding tools** | Wires Claude Code, Cursor, Codex, Gemini, Windsurf when detected (`citadel mcp add`). Interactive: checkbox. Non-interactive: write-tier defaults. | optional, default on (`--no-tools` to skip) |
 | **Capture roots** | Optional `citadel setup` wizard → `~/.citadel/capture.json` | optional, prompted |
 
 ## Where to get the token
@@ -86,9 +86,8 @@ with an intentional dataset and role. Do not use one for teammate onboarding.
   (write-tier preselected). `--non-interactive` auto-wires those defaults.
   Skip with `--no-tools`. `citadel mcp list` shows targets; snippet-tier
   tools (Cline, Zed) still print a paste-in block only when you pick them.
-  On macOS, onboard also runs `launchctl setenv` so Dock-launched Cursor can
-  see `CITADEL_MCP_ACCESS_TOKEN` until logout. Then quit Cursor (Cmd-Q) and
-  relaunch from that shell: `cursor .`.
+  On macOS, quit Cursor (Cmd-Q) and relaunch from the sourced shell:
+  `cursor .`.
 
 ## Non-interactive / scripted
 
@@ -98,9 +97,10 @@ citadel onboard --non-interactive --json \
   --repo /path/to/repo --shell-rc ~/.zshrc --no-capture
 ```
 
-Flags: `--token`, `--node-url`, `--repo`, `--shell-rc`, `--no-mcp`,
-`--no-capture`, `--no-tools`, `--non-interactive`. Prefer `CITADEL_MCP_ACCESS_TOKEN` so the
-secret does not appear in `argv`. Exits non-zero if no token is available.
+Flags: `--token-stdin`, `--node-url`, `--repo`, `--shell-rc`, `--no-mcp`,
+`--no-capture`, `--no-tools`, `--non-interactive`. Use `--token-stdin` or
+`CITADEL_MCP_ACCESS_TOKEN` so the secret does not appear in `argv`.
+Exits non-zero if no token is available.
 
 ## Check status (the dashboard replacement)
 
@@ -177,8 +177,7 @@ launched Claude — not only in your shell rc. Local: `source ~/.zshrc` before
 with `claude mcp list` and `/mcp` (citadel tools, not zero tools).
 
 **Cursor:** quit fully (Cmd-Q), then from a shell that has the token:
-`cursor .`. Dock/Spotlight launches miss `~/.zshrc`. Onboard's `launchctl setenv`
-covers GUI apps until logout.
+`cursor .`. Dock/Spotlight launches miss `~/.zshrc`.
 
 See [`docs/onboarding/teammate-rollout.md`](../../docs/onboarding/teammate-rollout.md)
 for the manual step-by-step and what auto-syncs.

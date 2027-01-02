@@ -32,6 +32,7 @@ def test_web_mode_execs_uvicorn(monkeypatch: Any) -> None:
         raise RuntimeError("stop")
 
     monkeypatch.setenv("PORT", "9000")
+    monkeypatch.delenv("FORWARDED_ALLOW_IPS", raising=False)
     monkeypatch.setattr(run_railway.os, "execvp", execvp)
 
     try:
@@ -51,9 +52,19 @@ def test_web_mode_execs_uvicorn(monkeypatch: Any) -> None:
                 "0.0.0.0",
                 "--port",
                 "9000",
+                "--forwarded-allow-ips",
+                "",
             ],
         )
     ]
+
+
+def test_web_command_allows_only_configured_forwarding_proxies(monkeypatch: Any) -> None:
+    from kb import lite_runtime
+
+    monkeypatch.setenv("FORWARDED_ALLOW_IPS", "192.0.2.10")
+    assert run_railway.web_command(port="8000")[-2:] == ["--forwarded-allow-ips", "192.0.2.10"]
+    assert lite_runtime.web_command()[-2:] == ["--forwarded-allow-ips", "192.0.2.10"]
 
 
 def test_learning_agent_mode_runs_github_sync(monkeypatch: Any) -> None:

@@ -50,7 +50,6 @@ from kb.onboard import (
     claude_user_settings_path,
     detect_shell_rc,
     diagnose_mcp_config,
-    ensure_token_in_rc,
     format_onboard_next_steps,
     git_root_or_cwd,
     install_agent_policies,
@@ -58,7 +57,7 @@ from kb.onboard import (
     mask_token,
     merge_claude_settings,
     merge_mcp_config,
-    publish_token_to_macos_gui,
+    persist_seat_token,
     read_citadel_mcp_block,
     read_token_from_rc,
 )
@@ -352,7 +351,7 @@ def _print_auth_hint(command: str, status_code: int) -> None:
 # prompts, so never nudge toward it from a machine-facing error path.
 _NO_TOKEN_MSG = (
     "no token — set CITADEL_MCP_ACCESS_TOKEN, "
-    "or run `citadel onboard --non-interactive --token ctdl_...`."
+    "or run `citadel onboard --non-interactive --token-stdin` with the token on stdin."
 )
 
 
@@ -1917,7 +1916,7 @@ def _print_minted_token(token: str, api_token: dict[str, Any], *, color: bool) -
             "utf-8", "replace"
         ),
     )
-    print(paint("  Adopt:  citadel onboard --token <token-above>   ·   share over a private channel", "dim", enable=color))
+    print(paint("  Adopt:  citadel onboard (paste the token when prompted)   ·   share over a private channel", "dim", enable=color))
 
 
 async def _seat_list(args: argparse.Namespace) -> int:
@@ -2243,8 +2242,30 @@ async def _token_revoke(args: argparse.Namespace) -> int:
     return 0 if result.get("ok") else 1
 
 
+def _explicit_seat_token(args: argparse.Namespace) -> str:
+    if getattr(args, "token_stdin", False):
+        try:
+            line = sys.stdin.readline(4097)
+        except (OSError, UnicodeError):
+            return ""
+        return line.strip() if len(line) <= 4096 else ""
+    token = (args.token or "").strip()
+    if token:
+        print("Warning: a token passed in argv can appear in shell history or process listings; "
+              "prefer --token-stdin or the hidden prompt.", file=sys.stderr)
+    return token
+
+
+def _persist_seat_token(rc_path: Path, token: str) -> str:
+    status, keyring = persist_seat_token(rc_path, token)
+    if not keyring:
+        print(f"Warning: OS keyring is unavailable; the token is stored in {rc_path} with mode 0600.",
+              file=sys.stderr)
+    return status
+
+
 async def _token_set(args: argparse.Namespace) -> int:
-    """Set/rotate the seat token this machine uses — verify it, then write the rc.
+    """Set/rotate the seat token this machine uses after verifying it.
 
     The teammate-facing counterpart to the admin mint commands: paste a new
     token (e.g. after `citadel seat token <slug>`) without re-running the whole
@@ -2255,10 +2276,13 @@ async def _token_set(args: argparse.Namespace) -> int:
     node_url = node_base_url(getattr(args, "node_url", None))
     rc_path = Path(args.shell_rc).expanduser() if args.shell_rc else detect_shell_rc()
 
-    token = (args.token or "").strip()
+    token = _explicit_seat_token(args)
+    if not token and getattr(args, "token_stdin", False):
+        print("citadel token set: no token given on stdin.", file=sys.stderr)
+        return 1
     if not token:
         if not sys.stdin.isatty():
-            print("citadel token set: pass the token as an argument (no TTY to prompt on).", file=sys.stderr)
+            print("citadel token set: use --token-stdin (no TTY to prompt on).", file=sys.stderr)
             return 2
         token = _prompt_hidden("Paste the new seat token (ctdl_…): ")
     if not token:
@@ -2282,7 +2306,11 @@ async def _token_set(args: argparse.Namespace) -> int:
         print()
 
     previous = read_token_from_rc(rc_path)
-    status = ensure_token_in_rc(rc_path, token)
+    try:
+        status = _persist_seat_token(rc_path, token)
+    except OSError as exc:
+        print(f"citadel token set: {exc}", file=sys.stderr)
+        return 1
     detail = status + (f" · replaced {mask_token(previous)}" if previous and previous != token else "")
     print(f"  {mark(True, enable=color)} token {mask_token(token)} → {rc_path}  {paint(detail, 'dim', enable=color)}")
     if (os.environ.get(TOKEN_ENV) or "").strip() != token:
@@ -3182,10 +3210,12 @@ async def _resolve_onboard_token(
     durable value every new shell exports — then env) is shown masked with a
     keep-or-replace choice; a token the Node rejects offers an immediate
     re-paste instead of burying the failure at the end of the run.
-    Non-interactive: --token or env only, no verification (scripts/CI stay
+    Non-interactive: explicit input or env only, no verification (scripts/CI stay
     offline).
     """
-    token = (args.token or "").strip()
+    token = _explicit_seat_token(args)
+    if not token and getattr(args, "token_stdin", False):
+        return "", False
     if not token:
         env_token = (os.environ.get(TOKEN_ENV) or "").strip()
         # rc wins over env: a stale shell's env must not silently revert a
@@ -3282,7 +3312,7 @@ async def _onboard(args: argparse.Namespace) -> int:
         args, rc_path, node_url, interactive=interactive, color=color
     )
     if not token:
-        msg = "no token — pass --token or set CITADEL_MCP_ACCESS_TOKEN."
+        msg = "no token — use --token-stdin or set CITADEL_MCP_ACCESS_TOKEN."
         if as_json:
             _print_json({"ok": False, "error": msg, "token_rejected": token_rejected})
         else:
@@ -3291,7 +3321,7 @@ async def _onboard(args: argparse.Namespace) -> int:
 
     steps: list[tuple[str, str]] = []
     try:
-        steps.append((f"token → {rc_path}", ensure_token_in_rc(rc_path, token)))
+        steps.append((f"token → {rc_path}", _persist_seat_token(rc_path, token)))
         steps.append(("git pre-push hook", install_pre_push_hook(repo)))
         # Session hooks go to the USER-scope settings so they fire across every
         # repo, not only the onboard repo (#38).
@@ -3299,18 +3329,12 @@ async def _onboard(args: argparse.Namespace) -> int:
         steps.extend(install_agent_policies(repo))
         if not args.no_mcp:
             steps.append(("MCP server (.mcp.json)", merge_mcp_config(repo / ".mcp.json", node_url)))
-    except ValueError as exc:
+    except (OSError, ValueError) as exc:
         if as_json:
             _print_json({"ok": False, "error": str(exc)})
         else:
             print(f"citadel onboard: {exc}", file=sys.stderr)
         return 1
-
-    gui_env = "skipped:not-darwin"
-    if not token_rejected:
-        gui_env = publish_token_to_macos_gui(token)
-        if not gui_env.startswith("skipped:"):
-            steps.append(("macOS GUI env", gui_env))
 
     # A custom --node-url is persisted to the capture config so MCP and capture
     # target the same Node (no split-brain). Done before the roots wizard, which
@@ -3416,7 +3440,7 @@ async def _onboard(args: argparse.Namespace) -> int:
     next_tools = list(wired_tools)
     if not args.no_mcp and "claude" not in next_tools:
         next_tools.append("claude")
-    print(format_onboard_next_steps(rc_path, tools=next_tools, gui_env=gui_env))
+    print(format_onboard_next_steps(rc_path, tools=next_tools))
     return 0
 
 
@@ -3431,7 +3455,8 @@ def _cli_version() -> str:
 
 _PYPI_PROJECT_JSON = "https://pypi.org/pypi/citadel-archive/json"
 _UPDATE_CHECK_TTL_SECONDS = 24 * 60 * 60
-_SKILLS_ADD_HINT = "npx skills add masumi-network/citadel --skill '*'"
+_SKILLS_PACKAGE = "skills@1.13.1"
+_SKILLS_ADD_HINT = f"npx {_SKILLS_PACKAGE} add masumi-network/citadel --skill '*'"
 
 
 def _update_check_cache_path() -> Path:
@@ -3551,16 +3576,22 @@ def _cached_pypi_latest(*, now: float | None = None) -> str | None:
 
 
 def _refresh_skills_pack() -> None:
-    """Refresh bundled skills the documented way. Skip npx under pytest."""
+    """Refresh bundled skills only after interactive consent."""
     print(f"  {_SKILLS_ADD_HINT}")
-    if os.getenv("PYTEST_CURRENT_TEST"):
+    if os.getenv("PYTEST_CURRENT_TEST") or not sys.stdin.isatty():
         return
     npx = shutil.which("npx")
     if not npx:
         return
     try:
+        answer = input(f"  Run this command using {_SKILLS_PACKAGE}? [y/N] ").strip().lower()
+    except (EOFError, KeyboardInterrupt):
+        return
+    if answer not in {"y", "yes"}:
+        return
+    try:
         subprocess.run(
-            [npx, "--yes", "skills", "add", "masumi-network/citadel", "--skill", "*"],
+            [npx, "--yes", _SKILLS_PACKAGE, "add", "masumi-network/citadel", "--skill", "*"],
             capture_output=True,
             text=True,
             timeout=120,
@@ -4097,10 +4128,12 @@ def build_parser() -> argparse.ArgumentParser:
         help="One-shot teammate setup: token + hooks + MCP + capture roots",
         parents=[_json_parent, _node_url_parent],
     )
-    onboard.add_argument(
+    onboard_token = onboard.add_mutually_exclusive_group()
+    onboard_token.add_argument(
         "--token",
-        help="Seat token override (headless: prefer CITADEL_MCP_ACCESS_TOKEN)",
+        help="Seat token override (prefer --token-stdin or CITADEL_MCP_ACCESS_TOKEN)",
     )
+    onboard_token.add_argument("--token-stdin", action="store_true", help="Read the seat token from stdin")
     onboard.add_argument("--repo", help="Repo root (default: git toplevel or cwd)")
     onboard.add_argument("--shell-rc", help="Shell rc file for the token export")
     onboard.add_argument("--no-mcp", action="store_true", help="Skip writing .mcp.json")
@@ -4113,7 +4146,7 @@ def build_parser() -> argparse.ArgumentParser:
     onboard.add_argument(
         "--non-interactive",
         action="store_true",
-        help="No prompts; uses CITADEL_MCP_ACCESS_TOKEN or --token",
+        help="No prompts; uses CITADEL_MCP_ACCESS_TOKEN or explicit token input",
     )
     onboard.set_defaults(handler=_onboard)
 
@@ -4247,10 +4280,12 @@ def build_parser() -> argparse.ArgumentParser:
 
     token_set = token_sub.add_parser(
         "set",
-        help="Set/rotate the seat token this machine uses (verifies, then writes your shell rc)",
+        help="Verify and set/rotate the seat token this machine uses",
         parents=[_node_url_parent],
     )
-    token_set.add_argument("token", nargs="?", help="Seat token (omit to paste it hidden)")
+    token_set_input = token_set.add_mutually_exclusive_group()
+    token_set_input.add_argument("token", nargs="?", help="Seat token (prefer hidden prompt or --token-stdin)")
+    token_set_input.add_argument("--token-stdin", action="store_true", help="Read the seat token from stdin")
     token_set.add_argument("--shell-rc", help="Shell rc file for the token export")
     token_set.add_argument(
         "--skip-verify", action="store_true", help="Write without checking the token against the Node"

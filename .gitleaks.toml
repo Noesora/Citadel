@@ -7,20 +7,9 @@
 # This repository is PUBLIC and the live vault is not. A leaked `ctdl_` token
 # authenticates against the production node, so it is treated as a hard stop.
 #
-# Verified against gitleaks 8.30.1, in both directions: the history sweep and a
-# scan of the tracked tree each report zero findings, and a planted real-shaped
-# credential fails the scan in .env.example, in a test file with no fake marker,
-# and in docs prose. Re-run both halves when editing an allowlist below. A green
-# scan on its own does not tell you the scan still works.
-#
-# Two gaps stay open, so the paragraph above is not read as more than it says.
-# `regexTarget = "line"` suppresses a real credential that shares a line with an
-# allowlisted marker, which also lets a fake token pardon a real one beside it;
-# it holds on config-shaped lines, where generic-api-key still fires, and leaks
-# on prose and `export X=` lines. And the first block below carries no
-# targetRules, so its three paths are exempt from every rule. Neither is a
-# regression (the previous config ran the same patterns repo-wide under OR and
-# missed strictly more), and neither is closed.
+# Exceptions are scoped to a rule, a path and a specific synthetic value, never
+# an entire line. The history sweep intentionally reports historical credentials
+# even if the file was later removed. Use redaction when checking either sweep.
 
 title = "Citadel gitleaks config"
 
@@ -67,120 +56,82 @@ keywords = ["citadel_admin_key", "citadel_access_key", "citadel_mcp_access_token
 # NOTE: gitleaks deprecated the singular [allowlist] table; the plural
 # [[allowlists]] form is required and the two cannot be mixed.
 
-# EVERY block below names the rules it relaxes with `targetRules`. A block
-# without it applies to all of them, the upstream high-precision rules
-# included, and because gitleaks defaults to `condition = "OR"` a single
-# `paths` or `regexes` entry is then enough on its own to disarm the scan
-# repository-wide. That is how an earlier version of this file worked, and a
-# live `ctdl_` token committed to .env.example scanned clean under it.
-
 [[allowlists]]
-description = "Local MCP env. gitignored; accidentally tracked in 28c83df and untracked after. Not repository source."
-paths = [
-  '''^\.citadel/company-reader-mcp\.env$''',
-]
-
-[[allowlists]]
-description = "Files whose every credential-shaped string is fake by construction"
-# The one place `targetRules` is deliberately absent, because these files are
-# exempt from everything:
-#   - test_security_scan.py is a corpus of synthetic credentials whose only
-#     purpose is to prove kb/security_scan.py detects them.
-#     AKIAIOSFODNN7EXAMPLE is AWS's own published documentation example, the
-#     fine-grained token is "a1B2" * 12, and the password is "hunter2".
-#     Scanning it will always "find" secrets.
-#   - lock files and the audit cache hold hashes: high-entropy, not credentials.
-paths = [
-  '''^tests/test_security_scan\.py$''',
-  '''^uv\.lock$''',
-  '''^\.pip-audit-cache/''',
-]
-
-[[allowlists]]
-description = "Synthetic credentials in test fixtures, matched on their fake shape"
-# `condition = "AND"` so the path AND the shape both have to match. A real
-# credential pasted into a test file carries none of these markers, so the
-# high-precision rules still fail the scan there.
+description = "Synthetic Stripe fixture"
 condition = "AND"
-targetRules = [
-  "citadel-access-token",
-  "citadel-admin-key",
-  "curl-auth-header",
-  "github-pat",
-]
-paths = ['''^tests/''']
-# Match against the whole source line, not just the captured secret, so the
-# surrounding fixture context is visible.
-regexTarget = "line"
-regexes = [
-  '''ctdl_(test|fake|dummy|sample|placeholder|stale|fresh|rotated|headless|abcdef)''',
-  '''gh[pousr]_(abcd|example)''',
-  # Redaction assertions feed a fake credential in to prove it is scrubbed.
-  '''clip_excerpt\(''',
-]
+targetRules = ["stripe-access-token", "generic-api-key"]
+paths = ['''^tests/test_security_scan\.py$''']
+regexes = ['''^sk_live_(?:abcdefgh)(?:ijklmnop)1234$''']
 
 [[allowlists]]
-description = "Documented config placeholders in docs and skills"
-# Same AND pairing: only under docs/, skills/ and plugins/, and only where the
-# line carries a literal placeholder instead of a value.
+description = "Synthetic curl bearer fixture"
 condition = "AND"
-targetRules = ["citadel-access-token", "citadel-admin-key"]
-paths = [
-  '''^docs/''',
-  '''^skills/''',
-  '''^plugins/''',
-]
-regexTarget = "line"
-regexes = [
-  '''PASTE_[A-Z_]+''',
-  '''<paste your ctdl_ token>''',
-  '''ctdl_<''',
-  '''ctdl_(…|\.\.\.|xxx|XXX|your|YOUR|paste|example|EXAMPLE|token)''',
-]
+targetRules = ["citadel-access-token", "curl-auth-header"]
+paths = ['''^tests/test_session_trace\.py$''']
+regexes = ['''^ctdl_testtoken123456789012345678901234$''']
 
 [[allowlists]]
-description = "CHANGE_ME replacement instructions in the shipped example env file"
-# .env.lite.example ships CITADEL_ADMIN_KEY=CHANGE_ME_WITH_AT_LEAST_32_RANDOM_CHARACTERS
-# as the value the operator must replace. It is long enough for
-# citadel-admin-key to fire, and it sits in git history (92ce11a), so the
-# history scan needs a config allowlist rather than a file edit. AND pairing:
-# only this file, and only lines whose whole value is a literal CHANGE_ME
-# instruction in caps. A real key pasted into the example carries no CHANGE_ME
-# marker (and any lowercase or symbol after it breaks the match), so the rule
-# stays armed here.
+description = "Synthetic PAT used in excerpt redaction assertions"
+condition = "AND"
+targetRules = ["github-pat", "generic-api-key"]
+paths = ['''^tests/test_conflicts\.py$''']
+regexes = ['''^ghp_(?:abcdef1234567890){2}abcd$''']
+
+[[allowlists]]
+description = "Synthetic repo stats PAT"
+condition = "AND"
+targetRules = ["github-pat"]
+paths = ['''^tests/test_repo_stats\.py$''']
+regexes = ['''^ghp_examplevalueneverlogged0{13}$''']
+
+[[allowlists]]
+description = "Synthetic seat token used in onboard assertions"
+condition = "AND"
+targetRules = ["citadel-admin-key"]
+paths = ['''^tests/test_onboard\.py$''']
+regexTarget = "match"
+regexes = ['''^CITADEL_MCP_ACCESS_TOKEN='ctdl_test_seat_token'$''']
+
+[[allowlists]]
+description = "Documented MCP config placeholders"
+condition = "AND"
+targetRules = ["citadel-admin-key"]
+paths = [
+  '''^docs/mcp/(?:README\.md|codex-hosted\.config\.toml)$''',
+  '''^plugins/citadel-archive-mcp/skills/citadel-mcp-connector/SKILL\.md$''',
+]
+regexTarget = "match"
+regexes = ['''^CITADEL_MCP_ACCESS_TOKEN[ \t]*=[ \t]*"(?:PASTE_CITADEL_TOKEN_HERE|PASTE_ONCE_IN_LOCAL_(?:CODEX_)?CONFIG)"$''']
+
+[[allowlists]]
+description = "Literal replacement instructions in the shipped example env file"
 condition = "AND"
 targetRules = ["citadel-admin-key"]
 paths = ['''^\.env\.lite\.example$''']
-regexTarget = "line"
-regexes = ['''=[ \t]*['"]?CHANGE_ME[A-Z0-9_]*['"]?$''']
+regexTarget = "match"
+regexes = ['''^CITADEL_ADMIN_KEY=CHANGE_ME_WITH_AT_LEAST_32_RANDOM_CHARACTERS$''']
 
 [[allowlists]]
 description = "Notes recording a token PREFIX while explaining the format"
 # tasks.md and docs/progress.md record which service-account token was minted
 # by its first few characters ("token prefix: `ctdl_…`"). A prefix is not a
 # credential, and it is far too short for citadel-access-token to fire; only
-# the generic heuristic sees it. The line has to say so, hence AND.
+# the generic heuristic sees it.
 condition = "AND"
 targetRules = ["generic-api-key"]
 paths = [
-  '''^docs/''',
+  '''^docs/progress\.md$''',
   '''^tasks\.md$''',
 ]
-regexTarget = "line"
-regexes = ['''token[ _-]prefix''']
+regexes = ['''^ctdl_oH3YQ0W$''']
 
 [[allowlists]]
-description = "generic-api-key heuristic is too noisy against test fixtures"
-# `generic-api-key` is gitleaks' low-precision heuristic: it fires on anything
-# shaped like `token = "..."`. Test fixtures are full of such strings by
-# design, because several suites exist specifically to prove Citadel redacts
-# credentials (tests/test_llm_enrichment.py feeds in
-# "api_key=supersecretvalue1234 ... token: ctdl_abcdef123456" to assert it is
-# scrubbed on the way out).
-#
-# We relax ONLY this one heuristic, and ONLY under tests/. Every high-precision
-# rule — citadel-access-token, citadel-admin-key, github-pat, aws-access-token,
-# stripe-access-token, private-key — stays fully armed there, so a real
-# credential committed into a test file is still a hard failure.
+description = "Known fake values matched by the generic-api-key heuristic"
+condition = "AND"
 targetRules = ["generic-api-key"]
-paths = ['''^tests/''']
+paths = ['''^tests/test_(?:cli_commands|headless|llm_enrichment|onboard|security_scan)\.py$''']
+regexes = [
+  '''^ctdl_(?:rotated_4567890|(?:fresh|stale)_1234567890|stale_234567890|headless_abcdef1234|abcdef123456)$''',
+  '''^supersecretvalue1234$''',
+  '''^abcd1234efgh5678ijkl9012mnop3456$''',
+]

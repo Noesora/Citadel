@@ -60,10 +60,15 @@ Self-hosting the server:
 ```bash
 uv sync --dev
 cp .env.example .env
-uv run uvicorn kb.server:app --reload --port 8000
+uv run uvicorn kb.server:app --reload --port 8000 --no-proxy-headers
 ```
 
 Full walkthrough in [`docs/onboarding/teammate-rollout.md`](docs/onboarding/teammate-rollout.md), deployment in [`docs/operations.md`](docs/operations.md).
+
+The managed web entry points ignore forwarded client IP headers by default.
+If the server sits behind a trusted reverse proxy, set `FORWARDED_ALLOW_IPS`
+to its IP address or CIDR (comma-separated for multiple proxies). Do not use
+`*` or list client networks as trusted proxies.
 
 ## Connecting an agent
 

@@ -14,8 +14,7 @@ citadel onboard
 `citadel onboard` is idempotent: it writes a self-contained `.git/hooks/pre-push`
 that runs `"<python>" -m kb.hooks.sync_push`, plus the SessionEnd hook, project
 `.mcp.json`, detected client MCP configs (Cursor, Codex, Claude, Gemini,
-Windsurf), and capture roots. On macOS it publishes the token with
-`launchctl setenv` until logout.
+Windsurf), and capture roots.
 
 Requires `CITADEL_MCP_ACCESS_TOKEN` in your environment (same token as MCP).
 Every push snapshots commit metadata to your private **Node** — always exits 0,
@@ -35,8 +34,7 @@ No Cursor-specific capture hook is required. The git pre-push hook is the
 universal baseline.
 
 Dock/Spotlight launches do not inherit `~/.zshrc`. After onboard: quit Cursor
-(Cmd-Q), then from that shell run `cursor .`. Onboard's `launchctl setenv` on
-macOS covers GUI launches until logout.
+(Cmd-Q), then from the sourced shell run `cursor .`.
 
 Optionally add a project rule reminding agents to call `citadel_ingest` for
 durable decisions mid-session (see `skills/citadel-proactive-ingest/SKILL.md`).

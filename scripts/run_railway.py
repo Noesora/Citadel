@@ -54,6 +54,8 @@ def web_command(*, port: str) -> list[str]:
         "0.0.0.0",
         "--port",
         port,
+        "--forwarded-allow-ips",
+        os.getenv("FORWARDED_ALLOW_IPS", ""),
     ]
 
 
