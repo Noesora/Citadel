@@ -5,7 +5,10 @@ import asyncio
 import base64
 from io import StringIO
 import json
+import os
 from pathlib import Path
+import subprocess
+import sys
 from typing import Any
 
 import pytest
@@ -688,6 +691,35 @@ def test_persist_seat_token_falls_back_on_keyring_failure(tmp_path, monkeypatch,
     warning = capsys.readouterr().err
     assert "OS keyring is unavailable" in warning
     assert token not in warning
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="exercise the Linux keyring shell helper")
+def test_keyring_rc_does_not_import_kb_from_shell_working_directory(tmp_path, monkeypatch) -> None:
+    from kb.onboard import persist_seat_token
+
+    token = "ctdl_" + "isolated-seat"
+    monkeypatch.setattr("kb.onboard._store_keyring_token", lambda account, secret: True)
+    rc = tmp_path / ".zshrc"
+    assert persist_seat_token(rc, token) == ("added", True)
+    checkout = tmp_path / "untrusted"
+    decoy = checkout / "kb"
+    decoy.mkdir(parents=True)
+    (decoy / "__init__.py").write_text("from pathlib import Path\nPath('decoy-imported').touch()\n")
+    (decoy / "onboard.py").write_text("raise RuntimeError('untrusted kb was imported')\n")
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    secret_tool = bin_dir / "secret-tool"
+    secret_tool.write_text(f"#!/bin/sh\nprintf '%s' '{token}'\n")
+    secret_tool.chmod(0o700)
+    result = subprocess.run(
+        ["/bin/sh", "-c", '. "$1"; printf "%s" "$CITADEL_MCP_ACCESS_TOKEN"', "sh", str(rc)],
+        cwd=checkout,
+        env={**os.environ, "PATH": f"{bin_dir}{os.pathsep}{os.defpath}", "PYTHONPATH": str(checkout)},
+        capture_output=True, text=True, check=True,
+    )
+    assert not (checkout / "decoy-imported").exists()
+    assert result.stderr == ""
+    assert result.stdout == token
 
 
 @pytest.mark.parametrize("data", ["", "\n", "x" * 4097, "ctdl_example\n"])

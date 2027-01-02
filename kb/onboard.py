@@ -269,7 +269,7 @@ def persist_seat_token(rc_path: Path, token: str) -> tuple[str, bool]:
     account = hashlib.sha256(os.fsencode(rc_path.resolve())).hexdigest()
     if not _store_keyring_token(account, token):
         return ensure_token_in_rc(rc_path, token), False
-    command = f"{_sh_single_quote(_hook_python())} -m kb.onboard {_KEYRING_READ_FLAG} {account}"
+    command = f"{_sh_single_quote(_hook_python())} -I -m kb.onboard {_KEYRING_READ_FLAG} {account}"
     status = _ensure_rc_export(
         rc_path, TOKEN_ENV, f'"$({command})"',
         comment="Citadel seat token from the OS keyring", remove_duplicates=True,
@@ -316,8 +316,11 @@ def read_token_from_rc(rc_path: Path) -> str:
                         command = shlex.split(token[2:-1])
                     except ValueError:
                         command = []
-                    if len(command) == 5 and command[1:4] == ["-m", "kb.onboard", _KEYRING_READ_FLAG]:
-                        token = _read_keyring_token(command[4])
+                    if command[1:-1] in (
+                        ["-I", "-m", "kb.onboard", _KEYRING_READ_FLAG],
+                        ["-m", "kb.onboard", _KEYRING_READ_FLAG],
+                    ):
+                        token = _read_keyring_token(command[-1])
     return token
 
 
