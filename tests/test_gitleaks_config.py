@@ -43,26 +43,25 @@ def test_the_config_parses(config: dict[str, Any]) -> None:
     assert config.get("rules"), "no [[rules]] blocks found"
 
 
-def test_every_regex_allowlist_names_the_rules_it_relaxes(config: dict[str, Any]) -> None:
-    """A ``regexes`` entry without ``targetRules`` is a repo-wide off switch.
+def test_every_allowlist_names_the_rules_it_relaxes(config: dict[str, Any]) -> None:
+    """An allowlist without ``targetRules`` applies to every rule."""
 
-    Without ``targetRules`` a block applies to EVERY rule, so one pattern
-    intended to quiet a single false positive silences the whole file wherever
-    it matches. This is the exact edit that disarmed the scanner.
-
-    A block with only ``paths`` and no ``regexes`` is allowed to omit
-    ``targetRules``: exempting whole files from everything is a decision someone
-    can read at a glance, which is not true of a bare regex.
-    """
     offenders = [
         index
         for index, block in enumerate(_allowlists(config))
-        if block.get("regexes") and not block.get("targetRules")
+        if not block.get("targetRules")
     ]
     assert not offenders, (
-        f"allowlist block(s) {offenders} carry `regexes` with no `targetRules`, "
+        f"allowlist block(s) {offenders} have no `targetRules`, "
         "which relaxes every rule in the file rather than the intended one"
     )
+
+
+def test_allowlists_are_scoped_to_a_path_and_the_finding(config: dict[str, Any]) -> None:
+    for block in _allowlists(config):
+        assert block.get("paths"), block["description"]
+        assert block.get("regexes"), block["description"]
+        assert block.get("regexTarget", "secret").lower() in {"match", "secret"}, block["description"]
 
 
 def test_path_and_regex_allowlists_require_both_to_match(config: dict[str, Any]) -> None:
@@ -94,6 +93,7 @@ KNOWN_BUILTIN_RULES = frozenset(
         "curl-auth-header",
         "generic-api-key",
         "github-pat",
+        "stripe-access-token",
     }
 )
 

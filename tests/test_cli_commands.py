@@ -24,6 +24,7 @@ from kb.cli import (
     _doctor,
     _ingest,
     _maybe_prompt_update,
+    _refresh_skills_pack,
     _operation,
     _search,
     _render_search,
@@ -1435,6 +1436,42 @@ def test_token_set_no_token_no_tty_exits_two(tmp_path: Path, capsys) -> None:
 
 
 # ---- citadel update -----------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "tty,pytest_active,answer,run",
+    [
+        (True, False, "yes", True),
+        (True, False, "", False),
+        (True, False, EOFError(), False),
+        (False, False, None, False),
+        (True, True, None, False),
+    ],
+)
+def test_skills_refresh_requires_interactive_consent(
+    monkeypatch, capsys, tty, pytest_active, answer, run
+) -> None:
+    if not pytest_active:
+        monkeypatch.delenv("PYTEST_CURRENT_TEST", raising=False)
+    monkeypatch.setattr("kb.cli.sys.stdin", SimpleNamespace(isatty=lambda: tty))
+    monkeypatch.setattr("kb.cli.shutil.which", lambda _: "/bin/npx")
+    calls = []
+
+    def confirm(prompt):
+        assert "[y/N]" in prompt
+        assert answer is not None
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    monkeypatch.setattr("builtins.input", confirm)
+    monkeypatch.setattr("kb.cli.subprocess.run", lambda cmd, **_: calls.append(cmd))
+    _refresh_skills_pack()
+    assert _SKILLS_ADD_HINT in capsys.readouterr().out
+    assert calls == (
+        [["/bin/npx", "--yes", "skills@1.13.1", "add", "masumi-network/citadel", "--skill", "*"]]
+        if run else []
+    )
 
 
 def test_update_editable_install_is_left_alone(monkeypatch, capsys) -> None:

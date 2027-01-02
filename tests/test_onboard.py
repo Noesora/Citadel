@@ -2,8 +2,13 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import base64
+from io import StringIO
 import json
+import os
 from pathlib import Path
+import subprocess
+import sys
 from typing import Any
 
 import pytest
@@ -73,12 +78,15 @@ def test_ensure_token_in_rc_adds_then_idempotent(tmp_path: Path) -> None:
     rc.write_text("# existing\nexport PATH=$PATH:/x\n")
 
     assert ensure_token_in_rc(rc, "ctdl_secret") == "added"
+    assert rc.stat().st_mode & 0o777 == 0o600
     body = rc.read_text()
     assert "export CITADEL_MCP_ACCESS_TOKEN='ctdl_secret'" in body
     assert "export PATH=$PATH:/x" in body  # preserved
 
     # re-run does not duplicate
+    rc.chmod(0o644)
     assert ensure_token_in_rc(rc, "ctdl_secret") == "present"
+    assert rc.stat().st_mode & 0o777 == 0o600
     assert rc.read_text().count("CITADEL_MCP_ACCESS_TOKEN") == 1
 
 
@@ -635,51 +643,115 @@ def test_onboard_syncs_capture_roots_to_node(tmp_path: Path, monkeypatch) -> Non
     assert cfg_path.exists()
 
 
-def test_publish_token_to_macos_gui_sets_on_darwin(monkeypatch) -> None:
-    from kb.onboard import publish_token_to_macos_gui
+@pytest.mark.parametrize("platform", ["darwin", "linux"])
+def test_persist_seat_token_migrates_to_keyring_without_secret_in_argv(
+    tmp_path, monkeypatch, platform
+) -> None:
+    from kb.onboard import persist_seat_token, read_token_from_rc
 
-    calls: list[list[str]] = []
+    token = "ctdl_" + "new-seat-token"
+    encoded = base64.b64encode(token.encode()).decode()
+    stored = ""
 
-    def fake_run(cmd, **kwargs):
-        calls.append(list(cmd))
-        return type("R", (), {"returncode": 0})()
+    def command(argv, *, input_text=None):
+        nonlocal stored
+        assert token not in " ".join(argv)
+        assert encoded not in " ".join(argv)
+        if input_text is not None:
+            stored = input_text.split()[-1] if platform == "darwin" else input_text
+            return ""
+        return stored + "\n"
+
+    monkeypatch.setattr("kb.onboard.sys.platform", platform)
+    monkeypatch.setattr("kb.onboard.shutil.which", lambda name: "/bin/secret-tool")
+    monkeypatch.setattr("kb.onboard._keyring_command", command)
+    rc = tmp_path / ".zshrc"
+    rc.write_text(f"export {TOKEN_ENV}=old-secret\n# keep\nexport {TOKEN_ENV}=stale-secret\n")
+    rc.chmod(0o644)
+    assert persist_seat_token(rc, token) == ("updated", True)
+    assert read_token_from_rc(rc) == token
+    assert "# keep" in rc.read_text()
+    assert "old-secret" not in rc.read_text()
+    assert "stale-secret" not in rc.read_text()
+    assert token not in rc.read_text()
+    assert rc.stat().st_mode & 0o777 == 0o600
+    assert persist_seat_token(rc, token) == ("present", True)
+
+
+def test_persist_seat_token_falls_back_on_keyring_failure(tmp_path, monkeypatch, capsys) -> None:
+    from kb.cli import _persist_seat_token
+    from kb.onboard import read_token_from_rc
 
     monkeypatch.setattr("kb.onboard.sys.platform", "darwin")
-    monkeypatch.setattr("kb.onboard.subprocess.run", fake_run)
-    assert publish_token_to_macos_gui("ctdl_secret_token") == "set"
-    assert calls == [["launchctl", "setenv", TOKEN_ENV, "ctdl_secret_token"]]
+    rc = tmp_path / ".zshrc"
+    token = "ctdl_" + "fallback"
+    assert _persist_seat_token(rc, token) == "added"
+    assert read_token_from_rc(rc) == token
+    assert rc.stat().st_mode & 0o777 == 0o600
+    warning = capsys.readouterr().err
+    assert "OS keyring is unavailable" in warning
+    assert token not in warning
 
 
-def test_publish_token_to_macos_gui_skips_off_darwin(monkeypatch) -> None:
-    from kb.onboard import publish_token_to_macos_gui
+@pytest.mark.skipif(sys.platform != "linux", reason="exercise the Linux keyring shell helper")
+def test_keyring_rc_does_not_import_kb_from_shell_working_directory(tmp_path, monkeypatch) -> None:
+    from kb.onboard import persist_seat_token
 
-    monkeypatch.setattr("kb.onboard.sys.platform", "linux")
-    called = []
-    monkeypatch.setattr(
-        "kb.onboard.subprocess.run", lambda *a, **k: called.append(a) or type("R", (), {"returncode": 0})()
+    token = "ctdl_" + "isolated-seat"
+    monkeypatch.setattr("kb.onboard._store_keyring_token", lambda account, secret: True)
+    rc = tmp_path / ".zshrc"
+    assert persist_seat_token(rc, token) == ("added", True)
+    checkout = tmp_path / "untrusted"
+    decoy = checkout / "kb"
+    decoy.mkdir(parents=True)
+    (decoy / "__init__.py").write_text("from pathlib import Path\nPath('decoy-imported').touch()\n")
+    (decoy / "onboard.py").write_text("raise RuntimeError('untrusted kb was imported')\n")
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    secret_tool = bin_dir / "secret-tool"
+    secret_tool.write_text(f"#!/bin/sh\nprintf '%s' '{token}'\n")
+    secret_tool.chmod(0o700)
+    result = subprocess.run(
+        ["/bin/sh", "-c", '. "$1"; printf "%s" "$CITADEL_MCP_ACCESS_TOKEN"', "sh", str(rc)],
+        cwd=checkout,
+        env={**os.environ, "PATH": f"{bin_dir}{os.pathsep}{os.defpath}", "PYTHONPATH": str(checkout)},
+        capture_output=True, text=True, check=True,
     )
-    assert publish_token_to_macos_gui("ctdl_secret_token") == "skipped:not-darwin"
-    assert called == []
+    assert not (checkout / "decoy-imported").exists()
+    assert result.stderr == ""
+    assert result.stdout == token
 
 
-def test_publish_token_to_macos_gui_error_does_not_raise(monkeypatch) -> None:
-    from kb.onboard import publish_token_to_macos_gui
+@pytest.mark.parametrize("data", ["", "\n", "x" * 4097, "ctdl_example\n"])
+def test_onboard_token_stdin_is_explicit_and_bounded(tmp_path, monkeypatch, data) -> None:
+    from kb.cli import _resolve_onboard_token, build_parser
 
-    monkeypatch.setattr("kb.onboard.sys.platform", "darwin")
+    monkeypatch.setenv(TOKEN_ENV, "env-fallback")
+    monkeypatch.setattr("kb.cli.sys.stdin", StringIO(data))
+    args = build_parser().parse_args(["onboard", "--non-interactive", "--token-stdin"])
+    result = asyncio.run(
+        _resolve_onboard_token(args, tmp_path / ".zshrc", "https://example.test", interactive=False, color=False)
+    )
+    assert result == (data.strip() if len(data) <= 4096 else "", False)
 
-    def boom(*a, **k):
-        raise OSError("launchctl missing")
 
-    monkeypatch.setattr("kb.onboard.subprocess.run", boom)
-    status = publish_token_to_macos_gui("ctdl_secret_token")
-    assert status.startswith("error:")
-    assert "ctdl_secret_token" not in status
+def test_onboard_token_argv_warns_without_printing_token(tmp_path, capsys) -> None:
+    from kb.cli import _resolve_onboard_token, build_parser
+
+    token = "ctdl_" + "argv-seat"
+    args = build_parser().parse_args(["onboard", "--non-interactive", "--token", token])
+    assert asyncio.run(
+        _resolve_onboard_token(args, tmp_path / ".zshrc", "https://example.test", interactive=False, color=False)
+    ) == (token, False)
+    warning = capsys.readouterr().err
+    assert "can appear in shell history" in warning
+    assert token not in warning
 
 
 def test_format_onboard_next_steps_covers_cursor_and_claude(tmp_path: Path) -> None:
     rc = tmp_path / ".zshrc"
     text = format_onboard_next_steps(
-        rc, tools=["cursor", "claude", "codex"], gui_env="set"
+        rc, tools=["cursor", "claude", "codex"]
     )
     assert str(rc) in text
     assert "cursor ." in text
@@ -703,7 +775,6 @@ def test_onboard_non_interactive_wires_write_tier_tools(
         "kb.tool_detect.apply",
         lambda name, node_url: applied.append(name) or ToolResult(name, "wrote", "ok"),
     )
-    monkeypatch.setattr("kb.cli.publish_token_to_macos_gui", lambda token: "set")
     args = argparse.Namespace(
         token="ctdl_test_seat_token",
         repo=str(repo),
@@ -722,7 +793,6 @@ def test_onboard_non_interactive_wires_write_tier_tools(
     assert "Cursor" in names
     assert "Codex CLI" in names
     assert "Claude Code (user scope)" in names
-    assert "macOS GUI env" in names
     assert "Zed" not in names
     dumped = json.dumps(out)
     assert "ctdl_test_seat_token" not in dumped

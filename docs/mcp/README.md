@@ -405,11 +405,12 @@ Caveats:
 
 `citadel onboard` (or `citadel mcp add cursor`) writes `~/.cursor/mcp.json`.
 Prefer that over hand-editing Settings. The header uses
-`${env:CITADEL_MCP_ACCESS_TOKEN}`; the token stays in the shell rc.
+`${env:CITADEL_MCP_ACCESS_TOKEN}`; the shell rc loads the token from the OS keyring
+when available.
 
 After onboard on macOS: quit Cursor (Cmd-Q), then `cursor .` from that shell.
-`launchctl setenv` (run by onboard) lasts until logout. Dock/Spotlight launches
-do not read `~/.zshrc`. `/mcp` reconnect does not recapture a missing launch env.
+Dock/Spotlight launches do not read `~/.zshrc`. `/mcp` reconnect does not
+recapture a missing launch env.
 
 ### Step 1 — Add MCP server (manual)
 
@@ -713,10 +714,8 @@ A reconnect cannot fix this; you need a fresh process:
    reconnect — and **relaunch it from that terminal** so it recaptures the env.
 
 **macOS:** apps launched from the Dock/Spotlight do **not** inherit `~/.zshrc`, so
-the placeholder resolves to empty. `citadel onboard` runs
-`launchctl setenv CITADEL_MCP_ACCESS_TOKEN` for you (until logout). Then quit
-the app fully and relaunch from a sourced shell (`cursor .`), or run
-`launchctl setenv CITADEL_MCP_ACCESS_TOKEN <token>` yourself.
+the placeholder resolves to empty. Quit the app fully and relaunch it from a
+sourced shell (`cursor .`). Onboard does not publish the token to the GUI session.
 
 `citadel doctor` flags the common case (token in rc but missing from the current
 env). This is distinct from **connected but zero tools** — see

@@ -42,16 +42,8 @@ def _isolate_lite_runtime_state(tmp_path, monkeypatch):
 
 
 @pytest.fixture(autouse=True)
-def _no_macos_gui_setenv(monkeypatch):
-    """Onboard publishes the token via `launchctl setenv` on Darwin.
-
-    Tests must not write the developer's GUI session env. Individual tests that
-    assert the publish step patch ``kb.cli.publish_token_to_macos_gui``.
-    """
-    monkeypatch.setattr(
-        "kb.cli.publish_token_to_macos_gui",
-        lambda token: "skipped:not-darwin",
-    )
+def _no_os_keyring(monkeypatch):
+    monkeypatch.setattr("kb.onboard._keyring_command", lambda *args, **kwargs: None)
     yield
 
 

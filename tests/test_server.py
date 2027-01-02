@@ -10866,6 +10866,16 @@ def test_contact_rate_limits_a_single_sender(monkeypatch) -> None:
     assert len(gateway.sent) == server_module.CONTACT_PER_IP_LIMIT
 
 
+def test_contact_ip_ignores_raw_forwarded_headers() -> None:
+    from starlette.requests import Request
+
+    headers = [(b"x-forwarded-for", b"203.0.113.7, 203.0.113.8")]
+    request = Request({"type": "http", "headers": headers, "client": ("192.0.2.9", 42000)})
+    assert server_module.contact_client_ip(request) == "192.0.2.9"
+    request = Request({"type": "http", "headers": headers})
+    assert server_module.contact_client_ip(request) == "unknown"
+
+
 def test_contact_scrubs_chat_formatting_from_submitted_text() -> None:
     """Submitted text must not be able to forge a message in the org's space.
 

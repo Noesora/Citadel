@@ -1664,9 +1664,8 @@ class ContactBody(BaseModel):
 
 
 # Partner contact: best-effort per-IP bucket plus a hard global ceiling. The
-# per-IP part is spoofable behind a proxy, so the global cap is what actually
-# bounds the damage. In-process only, which is enough for a single Railway
-# instance and fails toward refusing rather than accepting.
+# global cap bounds the aggregate load even if requests come from many IPs.
+# In-process only, which is enough for a single Railway instance.
 CONTACT_PER_IP_LIMIT = 3
 CONTACT_PER_IP_WINDOW_SECONDS = 900
 CONTACT_GLOBAL_LIMIT = 30
@@ -1678,9 +1677,8 @@ _contact_lock = threading.Lock()
 
 
 def contact_client_ip(request: Request) -> str:
-    forwarded = request.headers.get("x-forwarded-for")
-    if forwarded:
-        return forwarded.split(",", 1)[0].strip()[:64]
+    # An ASGI server may resolve proxy headers before dispatch, but only it can
+    # verify that the connection came from a configured trusted proxy.
     client = request.client
     return client.host if client else "unknown"
 

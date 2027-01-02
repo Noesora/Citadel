@@ -4,16 +4,20 @@ Collapses the manual rollout (token + git hook + SessionEnd hook + MCP server +
 capture roots) into a single idempotent command. Every step is safe to re-run
 and merges into existing config rather than clobbering it.
 
-Security: the seat token is written to exactly one place (the shell rc). The
-`.mcp.json` block references it via ``${CITADEL_MCP_ACCESS_TOKEN}`` — the secret
-is never duplicated into project config.
+Security: the seat token is stored in the OS keyring when available, with a
+private shell rc fallback. The shell exports it for clients; the `.mcp.json`
+block references ``${CITADEL_MCP_ACCESS_TOKEN}`` without storing the secret.
 """
 
 from __future__ import annotations
 
+import base64
+import binascii
+import hashlib
 import json
 import os
 import shlex
+import shutil
 import stat
 import subprocess
 import sys
@@ -25,6 +29,8 @@ from kb.hooks.search_inject import BASE_URL_ENV, SEARCH_MODULE
 from kb.hooks.sync_start import AGENT_POLICY_REMINDER
 
 TOKEN_ENV = "CITADEL_MCP_ACCESS_TOKEN"
+_KEYRING_SERVICE = "citadel-seat-token"
+_KEYRING_READ_FLAG = "--read-seat-token"
 AGENTS_MD_FILENAME = "AGENTS.md"
 GEMINI_MD_FILENAME = "GEMINI.md"
 CURSOR_POLICY_RULE_FILENAME = "citadel-agent-policy.mdc"
@@ -185,26 +191,90 @@ def ensure_env_in_rc(rc_path: Path, var_name: str, value: str, *, comment: str) 
     *different* value, that line is rewritten (returns ``updated``) instead of
     being left stale. The value is single-quoted POSIX-safely.
     """
-    value = value.strip()
-    export_line = f"export {var_name}={_sh_single_quote(value)}"
-    lines = rc_path.read_text().splitlines() if rc_path.exists() else []
-    # Rewrite the LAST matching line — that's the one a real shell honors, so
-    # a rotation can never be shadowed by a duplicate export further down.
-    match_index = None
-    for index, raw in enumerate(lines):
-        stripped = raw.strip()
-        if stripped.startswith(f"export {var_name}=") or stripped.startswith(f"{var_name}="):
-            match_index = index
-    if match_index is not None:
-        if lines[match_index].strip() == export_line:
-            return "present"
-        lines[match_index] = export_line
-        rc_path.write_text("\n".join(lines) + "\n")
-        return "updated"
+    return _ensure_rc_export(rc_path, var_name, _sh_single_quote(value.strip()), comment=comment)
+
+
+def _ensure_rc_export(
+    rc_path: Path, var_name: str, expression: str, *, comment: str, remove_duplicates: bool = False
+) -> str:
+    export_line = f"export {var_name}={expression}"
     rc_path.parent.mkdir(parents=True, exist_ok=True)
-    with rc_path.open("a", encoding="utf-8") as handle:
-        handle.write(f"\n# {comment}\n{export_line}\n")
-    return "added"
+    fd = os.open(rc_path, os.O_RDWR | os.O_CREAT, 0o600)
+    with os.fdopen(fd, "r+", encoding="utf-8") as handle:
+        os.fchmod(handle.fileno(), 0o600)
+        lines = handle.read().splitlines()
+        matches = [
+            index for index, raw in enumerate(lines)
+            if raw.strip().startswith((f"export {var_name}=", f"{var_name}="))
+        ]
+        if not matches:
+            handle.write(f"\n# {comment}\n{export_line}\n")
+            return "added"
+        match = matches[-1]
+        duplicates = set(matches[:-1]) if remove_duplicates else set()
+        if lines[match].strip() == export_line and not duplicates:
+            return "present"
+        lines[match] = export_line
+        handle.seek(0)
+        handle.write("".join(f"{line}\n" for index, line in enumerate(lines) if index not in duplicates))
+        handle.truncate()
+        return "updated"
+
+
+def _keyring_command(argv: list[str], *, input_text: str | None = None) -> str | None:
+    try:
+        result = subprocess.run(
+            argv, input=input_text, capture_output=True, text=True, timeout=5, check=True,
+        )
+        return result.stdout
+    except (OSError, subprocess.SubprocessError, UnicodeError):
+        return None
+
+
+def _read_keyring_token(account: str) -> str:
+    if sys.platform == "darwin":
+        output = _keyring_command(
+            ["/usr/bin/security", "find-generic-password", "-s", _KEYRING_SERVICE, "-a", account, "-w"]
+        )
+        if output:
+            try:
+                return base64.b64decode(output.strip(), validate=True).decode("utf-8")
+            except (binascii.Error, UnicodeError):
+                return ""
+    elif sys.platform == "linux" and (helper := shutil.which("secret-tool")):
+        return (_keyring_command([helper, "lookup", "service", _KEYRING_SERVICE, "account", account]) or "").strip()
+    return ""
+
+
+def _store_keyring_token(account: str, token: str) -> bool:
+    if sys.platform == "darwin":
+        encoded = base64.b64encode(token.encode()).decode("ascii")
+        # security's interactive mode reads the command from stdin, not argv.
+        stored = _keyring_command(
+            ["/usr/bin/security", "-i"],
+            input_text=f"add-generic-password -U -s {_KEYRING_SERVICE} -a {account} -w {encoded}\n",
+        )
+    elif sys.platform == "linux" and (helper := shutil.which("secret-tool")):
+        stored = _keyring_command(
+            [helper, "store", "--label=Citadel seat token", "service", _KEYRING_SERVICE, "account", account],
+            input_text=token,
+        )
+    else:
+        return False
+    return stored is not None and _read_keyring_token(account) == token
+
+
+def persist_seat_token(rc_path: Path, token: str) -> tuple[str, bool]:
+    """Save the token and return the rc action and whether it uses a keyring."""
+    account = hashlib.sha256(os.fsencode(rc_path.resolve())).hexdigest()
+    if not _store_keyring_token(account, token):
+        return ensure_token_in_rc(rc_path, token), False
+    command = f"{_sh_single_quote(_hook_python())} -I -m kb.onboard {_KEYRING_READ_FLAG} {account}"
+    status = _ensure_rc_export(
+        rc_path, TOKEN_ENV, f'"$({command})"',
+        comment="Citadel seat token from the OS keyring", remove_duplicates=True,
+    )
+    return status, True
 
 
 def ensure_token_in_rc(rc_path: Path, token: str) -> str:
@@ -241,6 +311,16 @@ def read_token_from_rc(rc_path: Path) -> str:
                 except ValueError:  # unbalanced quotes — treat as unreadable
                     parts = []
                 token = parts[0] if parts else ""
+                if token.startswith("$(") and token.endswith(")"):
+                    try:
+                        command = shlex.split(token[2:-1])
+                    except ValueError:
+                        command = []
+                    if command[1:-1] in (
+                        ["-I", "-m", "kb.onboard", _KEYRING_READ_FLAG],
+                        ["-m", "kb.onboard", _KEYRING_READ_FLAG],
+                    ):
+                        token = _read_keyring_token(command[-1])
     return token
 
 
@@ -493,31 +573,10 @@ def claude_user_mcp_path() -> Path:
     return claude_home() / ".claude.json"
 
 
-def publish_token_to_macos_gui(token: str) -> str:
-    """Put the seat token in the macOS GUI session env (Dock / Spotlight apps).
-
-    ``launchctl setenv`` lasts until logout. This is not a LaunchAgent. The
-    token is never interpolated into the returned status. No-op off Darwin.
-    """
-    if sys.platform != "darwin":
-        return "skipped:not-darwin"
-    try:
-        subprocess.run(
-            ["launchctl", "setenv", TOKEN_ENV, token],
-            check=True,
-            capture_output=True,
-            timeout=5,
-        )
-    except (OSError, subprocess.SubprocessError) as exc:
-        return f"error:{type(exc).__name__}"
-    return "set"
-
-
 def format_onboard_next_steps(
     rc_path: Path,
     *,
     tools: list[str] | None = None,
-    gui_env: str = "",
 ) -> str:
     """One post-onboard block: reload the shell, then relaunch each wired client."""
     tools = tools or []
@@ -536,9 +595,8 @@ def format_onboard_next_steps(
             "    In Claude, `/mcp` should list citadel tools (not zero tools)."
         )
     if "cursor" in tools:
-        gui = "macOS GUI env is set until logout. " if gui_env == "set" else ""
         lines.append(
-            f"  • Cursor: quit fully (Cmd-Q). {gui}Relaunch from this shell: `cursor .`"
+            "  • Cursor: quit fully (Cmd-Q). Relaunch from this shell: `cursor .`"
         )
     if "codex" in tools:
         lines.append(
@@ -604,3 +662,7 @@ def diagnose_mcp_config(repo: Path) -> list[dict[str, str]]:
             }
         )
     return issues
+
+
+if __name__ == "__main__" and len(sys.argv) == 3 and sys.argv[1] == _KEYRING_READ_FLAG:
+    print(_read_keyring_token(sys.argv[2]))
